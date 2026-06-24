@@ -87,6 +87,9 @@ swift.toolchain(
 swift.android_sdk(
     toolchain_name = "swift_toolchain",
 )
+swift.wasm_sdk(
+    toolchain_name = "swift_toolchain",
+)
 use_repo(
     swift,
     "swift_toolchain",
@@ -114,12 +117,13 @@ register_toolchains(
 )
 
 register_toolchains(
-    # Android Swift SDK toolchains used by //examples/cross_compilation. As with
-    # the embedded toolchains above, we register only the host platforms used by
-    # CI rather than `@swift_toolchain//:all`, because rules_swift cannot yet
-    # auto-select a Linux distribution and `:all` would make the host/exec
-    # toolchain ambiguous across distros. A consumer that builds on a single host
-    # platform can simply register `@swift_toolchain//:all`.
+    # Android + WebAssembly Swift SDK toolchains used by
+    # //examples/cross_compilation. As with the embedded toolchains above, we
+    # register only the host platforms used by CI rather than
+    # `@swift_toolchain//:all`, because rules_swift cannot yet auto-select a
+    # Linux distribution and `:all` would make the host/exec toolchain ambiguous
+    # across distros. A consumer that builds on a single host platform can simply
+    # register `@swift_toolchain//:all`.
     "@swift_toolchain//:cc_toolchain_android_aarch64_ubuntu22.04",
     "@swift_toolchain//:cc_toolchain_android_aarch64_ubuntu22.04-aarch64",
     "@swift_toolchain//:cc_toolchain_android_aarch64_xcode",
@@ -132,6 +136,12 @@ register_toolchains(
     "@swift_toolchain//:swift_toolchain_android_x86_64_ubuntu22.04",
     "@swift_toolchain//:swift_toolchain_android_x86_64_ubuntu22.04-aarch64",
     "@swift_toolchain//:swift_toolchain_android_x86_64_xcode",
+    "@swift_toolchain//:cc_toolchain_wasm32_ubuntu22.04",
+    "@swift_toolchain//:cc_toolchain_wasm32_ubuntu22.04-aarch64",
+    "@swift_toolchain//:cc_toolchain_wasm32_xcode",
+    "@swift_toolchain//:swift_toolchain_wasm32_ubuntu22.04",
+    "@swift_toolchain//:swift_toolchain_wasm32_ubuntu22.04-aarch64",
+    "@swift_toolchain//:swift_toolchain_wasm32_xcode",
     dev_dependency = True,
 )
 

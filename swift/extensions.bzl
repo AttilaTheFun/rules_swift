@@ -33,6 +33,7 @@ load(
     "ANDROID_NDK_BUILD_FILE_CONTENT",
     "androidndk_adapter_repository",
     "swift_android_sdk_repository",
+    "swift_wasm_sdk_repository",
 )
 load(
     "//swift/internal/extensions:toolchains.bzl",
@@ -40,6 +41,7 @@ load(
     _android_sdk_toolchains_for_platform = "android_sdk_toolchains_for_platform",
     _toolchains_for_platform = "toolchains_for_platform",
     _toolchains_repository = "toolchains_repository",
+    _wasm_sdk_toolchains_for_platform = "wasm_sdk_toolchains_for_platform",
 )
 load("//tools/explicit_modules:extensions.bzl", _system_sdk = "system_sdk")
 
@@ -178,6 +180,44 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
         )
     return build_file_content
 
+def _setup_wasm_sdk(*, tag, toolchain_name, swift_version, platforms):
+    """Creates the repositories for a `swift.wasm_sdk` tag.
+
+    Args:
+        tag: The `wasm_sdk` tag.
+        toolchain_name: The name of the `swift.toolchain` tag the SDK extends.
+        swift_version: The Swift release version of that toolchain.
+        platforms: The host platforms the toolchain was created for.
+
+    Returns:
+        BUILD file content with the `toolchain` declarations to add to the
+        toolchains hub repository.
+    """
+    sha256 = tag.sha256
+    if not sha256:
+        if swift_version not in SWIFT_SDK_RELEASES:
+            fail("No known WebAssembly Swift SDK for version `{}`. Please choose one of {}, or provide the SDK's sha256.".format(
+                swift_version,
+                SWIFT_SDK_RELEASES.keys(),
+            ))
+        sha256 = SWIFT_SDK_RELEASES[swift_version]["wasm"]
+
+    build_file_content = ""
+    for platform in platforms:
+        repository_name = "{}_wasm_sdk_{}".format(toolchain_name, platform)
+        swift_wasm_sdk_repository(
+            name = repository_name,
+            sha256 = sha256,
+            swift_version = swift_version,
+            toolchain_repo = "{}_{}".format(toolchain_name, platform),
+            url = swift_sdk_download_url(swift_version, "wasm"),
+        )
+        build_file_content += _wasm_sdk_toolchains_for_platform(
+            platform = platform,
+            sdk_repository = repository_name,
+        )
+    return build_file_content
+
 def _sdk_tags_by_toolchain_name(tags, kind):
     """Groups SDK tags by the toolchain they extend, rejecting duplicates."""
     tags_by_name = {}
@@ -204,6 +244,10 @@ def _standalone_toolchain_impl(module_ctx):
         root_module.tags.android_sdk,
         "android_sdk",
     )
+    wasm_sdk_tags = _sdk_tags_by_toolchain_name(
+        root_module.tags.wasm_sdk,
+        "wasm_sdk",
+    )
 
     toolchain_names = [
         toolchain.name
@@ -212,6 +256,12 @@ def _standalone_toolchain_impl(module_ctx):
     for toolchain_name in android_sdk_tags:
         if toolchain_name not in toolchain_names:
             fail("The `android_sdk` tag references unknown toolchain `{}`. Please use the name of a `toolchain` tag: {}".format(
+                toolchain_name,
+                toolchain_names,
+            ))
+    for toolchain_name in wasm_sdk_tags:
+        if toolchain_name not in toolchain_names:
+            fail("The `wasm_sdk` tag references unknown toolchain `{}`. Please use the name of a `toolchain` tag: {}".format(
                 toolchain_name,
                 toolchain_names,
             ))
@@ -252,6 +302,13 @@ def _standalone_toolchain_impl(module_ctx):
         if toolchain.name in android_sdk_tags:
             toolchains_build_file_content += _setup_android_sdk(
                 tag = android_sdk_tags[toolchain.name],
+                toolchain_name = toolchain.name,
+                swift_version = swift_version,
+                platforms = platforms,
+            )
+        if toolchain.name in wasm_sdk_tags:
+            toolchains_build_file_content += _setup_wasm_sdk(
+                tag = wasm_sdk_tags[toolchain.name],
                 toolchain_name = toolchain.name,
                 swift_version = swift_version,
                 platforms = platforms,
@@ -341,6 +398,37 @@ and build with a platform that has the `@platforms//os:android` and
 """,
 )
 
+_wasm_sdk = tag_class(
+    attrs = {
+        "sha256": attr.string(
+            doc = """\
+The expected SHA-256 of the SDK artifact bundle. May be omitted for Swift
+versions known to this version of rules_swift.
+""",
+        ),
+        "toolchain_name": attr.string(
+            doc = "The name of the `toolchain` tag to add this Swift SDK to.",
+            mandatory = True,
+        ),
+    },
+    doc = """\
+Downloads the WebAssembly Swift SDK matching a `toolchain` tag's Swift version
+and defines Swift and C++ toolchains targeting `wasm32-unknown-wasip1`.
+
+Register the generated toolchains for the host platforms you build on, e.g.:
+
+```starlark
+register_toolchains(
+    "@swift_toolchain//:swift_toolchain_wasm32_xcode",
+    "@swift_toolchain//:cc_toolchain_wasm32_xcode",
+)
+```
+
+and build with a platform that has the `@platforms//os:wasi` and
+`@platforms//cpu:wasm32` constraints.
+""",
+)
+
 _toolchain = tag_class(attrs = {
     "name": attr.string(
         doc = "Repository name of the generated toolchain",
@@ -363,5 +451,6 @@ swift = module_extension(
     tag_classes = {
         "android_sdk": _android_sdk,
         "toolchain": _toolchain,
+        "wasm_sdk": _wasm_sdk,
     },
 )
