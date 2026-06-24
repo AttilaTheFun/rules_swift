@@ -529,6 +529,8 @@ def _swift_toolchain_impl(ctx):
              "before invoking Bazel, or configure a Bazel LLVM CC toolchain. " +
              "The current CC toolchain is configured to use '{}'.".format(cc_toolchain.compiler))
 
+    sdkroot = _resolve_sdkroot(ctx, cc_toolchain)
+
     additional_rpaths = []
     if ctx.attr.swift_tools:
         if ctx.attr.swift_executable:
@@ -569,10 +571,24 @@ def _swift_toolchain_impl(ctx):
         # own `-L`/rpath and `swiftrt.o`); for a cross-compiled SDK target they
         # are at best wrong and at worst invalid (wasm-ld rejects `-pie`, and a
         # second `swiftrt.o` would conflict with the SDK's own).
+        linkopts = list(ctx.attr.linkopts)
+        linker_inputs = list(ctx.files.linker_inputs)
+        if ctx.attr.os == "android" and sdkroot:
+            # Point the NDK clang driver at the sysroot so it finds the runtime
+            # libraries it links by default, and add `libc++_shared.so` as a link
+            # input (rules_android_ndk's `dynamic_runtime_lib` is empty, so the
+            # cc toolchain never stages it into the link sandbox). SPIKE C.
+            linkopts.append("--sysroot=" + sdkroot)
+            libcxx_suffix = "/usr/lib/{}-linux-android/libc++_shared.so".format(ctx.attr.arch)
+            linker_inputs = linker_inputs + [
+                f
+                for f in cc_toolchain.all_files.to_list()
+                if f.path.endswith(libcxx_suffix)
+            ]
         swift_linkopts_cc_info = _swift_sdk_linkopts_cc_info(
             ctx.label,
-            ctx.attr.linkopts,
-            ctx.files.linker_inputs,
+            linkopts,
+            linker_inputs,
         )
     else:
         swift_linkopts_cc_info = _swift_unix_linkopts_cc_info(
@@ -629,7 +645,7 @@ def _swift_toolchain_impl(ctx):
         os = ctx.attr.os,
         arch = ctx.attr.arch,
         target_triple = target_triple,
-        sdkroot = _resolve_sdkroot(ctx, cc_toolchain),
+        sdkroot = sdkroot,
         xctest_version = ctx.attr.xctest_version,
         additional_swiftc_copts = ctx.attr.copts + swiftcopts,
     )
