@@ -277,8 +277,9 @@ def _swift_android_sdk_impl(repository_ctx):
 
     # The NDK's sysroot is the SDK to compile against; the Swift SDK bundle
     # deliberately ships without one (its setup-android-sdk.sh script would
-    # symlink in a locally installed NDK).
-    ndk_root = repository_ctx.path(repository_ctx.attr.ndk_source_properties).dirname
+    # symlink in a locally installed NDK). `ndk_root_file` is any file at the
+    # NDK repository's root, so its directory is the NDK root.
+    ndk_root = repository_ctx.path(repository_ctx.attr.ndk_root_file).dirname
     prebuilts = ndk_root.get_child("toolchains", "llvm", "prebuilt").readdir()
     if len(prebuilts) != 1:
         fail("Expected exactly one prebuilt toolchain in the Android NDK, " +
@@ -389,8 +390,8 @@ match the clang embedded in the Swift compiler.
             doc = "Name of the repository containing the Android NDK.",
             mandatory = True,
         ),
-        "ndk_source_properties": attr.label(
-            doc = "The NDK repository's `source.properties` file (its directory is the NDK root).",
+        "ndk_root_file": attr.label(
+            doc = "Any file at the NDK repository's root; its directory is the NDK root.",
             mandatory = True,
         ),
     },
@@ -402,43 +403,53 @@ standalone host toolchain's Swift compiler and the Android NDK's clang.
     implementation = _swift_android_sdk_impl,
 )
 
+_ANDROIDNDK_ADAPTER_BUILD = """\
+load(
+    "@rules_swift//swift/toolchains:android_runtime_lib.bzl",
+    "select_android_runtime_lib",
+)
+
+package(default_visibility = ["//visibility:public"])
+
+alias(name = "clang", actual = {clang})
+alias(name = "llvm_ar", actual = {llvm_ar})
+alias(name = "toolchain_files", actual = {toolchain_files})
+
+# `libc++_shared.so` has no addressable target in a stock `@androidndk`, so pick
+# it out of the toolchain file tree (which includes the sysroot) by triple.
+select_android_runtime_lib(
+    name = "libcxx_shared_aarch64",
+    sysroot = {toolchain_files},
+    triple = "aarch64-linux-android",
+)
+
+select_android_runtime_lib(
+    name = "libcxx_shared_x86_64",
+    sysroot = {toolchain_files},
+    triple = "x86_64-linux-android",
+)
+"""
+
 def _androidndk_adapter_impl(repository_ctx):
     # Bridges keith's `hermetic_android_toolchains` `@androidndk_<host>` repo,
-    # which exposes the NDK's clang/ar/sysroot/libc++ in a host-named subpackage
-    # (e.g. `toolchains/llvm/prebuilt/darwin-x86_64`) and as separate per-host
+    # which exposes the NDK's clang/ar/sysroot in a host-named subpackage (e.g.
+    # `toolchains/llvm/prebuilt/darwin-x86_64`) and as separate per-host
     # repositories, to the flat `:clang` / `:llvm_ar` / `:toolchain_files` /
     # `:libcxx_shared_<arch>` interface that `swift_android_sdk_repository`
-    # consumes. We emit aliases whose `actual`s are *canonical* labels
-    # (`str(Label)` is independent of any repo's mapping), so this adapter needs
-    # no repo-mapping visibility into the NDK repository itself.
-    aliases = [
-        ("clang", repository_ctx.attr.clang),
-        ("llvm_ar", repository_ctx.attr.llvm_ar),
-        ("toolchain_files", repository_ctx.attr.toolchain_files),
-        ("libcxx_shared_aarch64", repository_ctx.attr.libcxx_shared_aarch64),
-        ("libcxx_shared_x86_64", repository_ctx.attr.libcxx_shared_x86_64),
-    ]
-    lines = ['package(default_visibility = ["//visibility:public"])', ""]
-    for name, label in aliases:
-        lines.append("alias(")
-        lines.append("    name = {},".format(repr(name)))
-        lines.append("    actual = {},".format(repr(str(label))))
-        lines.append(")")
-        lines.append("")
-    repository_ctx.file("BUILD.bazel", "\n".join(lines))
+    # consumes. We reference the NDK targets by *canonical* label (`str(Label)`
+    # is independent of any repo's mapping), so this adapter needs no repo-mapping
+    # visibility into the NDK repository itself, and we select `libc++_shared.so`
+    # out of the toolchain files rather than requiring a dedicated target.
+    repository_ctx.file("BUILD.bazel", _ANDROIDNDK_ADAPTER_BUILD.format(
+        clang = repr(str(repository_ctx.attr.clang)),
+        llvm_ar = repr(str(repository_ctx.attr.llvm_ar)),
+        toolchain_files = repr(str(repository_ctx.attr.toolchain_files)),
+    ))
 
 androidndk_adapter_repository = repository_rule(
     attrs = {
         "clang": attr.label(
             doc = "The NDK's `clang` driver in the per-host `@androidndk` repo.",
-            mandatory = True,
-        ),
-        "libcxx_shared_aarch64": attr.label(
-            doc = "The NDK's aarch64 `libc++_shared.so`.",
-            mandatory = True,
-        ),
-        "libcxx_shared_x86_64": attr.label(
-            doc = "The NDK's x86_64 `libc++_shared.so`.",
             mandatory = True,
         ),
         "llvm_ar": attr.label(
@@ -452,8 +463,9 @@ androidndk_adapter_repository = repository_rule(
     },
     doc = """\
 Adapts a `hermetic_android_toolchains` per-host `@androidndk` repository to the
-flat repository interface `swift_android_sdk_repository` expects, by aliasing
-its subpackaged clang/ar/toolchain-files/libc++ targets to top-level names.
+flat repository interface `swift_android_sdk_repository` expects: it aliases the
+subpackaged clang/ar/toolchain-files targets to top-level names and selects
+`libc++_shared.so` out of the toolchain files per Android triple.
 """,
     implementation = _androidndk_adapter_impl,
 )

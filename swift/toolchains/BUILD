@@ -156,3 +156,9 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = ["//swift:providers"],
 )
+
+bzl_library(
+    name = "android_runtime_lib",
+    srcs = ["android_runtime_lib.bzl"],
+    visibility = ["//visibility:public"],
+)

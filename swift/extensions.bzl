@@ -86,18 +86,19 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
             ))
         sha256 = SWIFT_SDK_RELEASES[swift_version]["android"]
 
-    # `source.properties` (whose directory is the NDK root, used to find the
-    # sysroot) always lives at the *real* NDK repository's root, which is not
-    # always the repository named in `ndk_repos_by_host` (the adapter path below
-    # points that at a wrapper repo).
-    ndk_source_props_by_host = {}
+    # A file at the *real* NDK repository's root (its directory is the NDK root,
+    # used to find the sysroot). This is not always the repository named in
+    # `ndk_repos_by_host` -- the adapter path below points that at a wrapper repo.
+    ndk_root_files_by_host = {}
     if tag.ndk_repos:
         # Per-host `@androidndk` repositories from keith's
         # `hermetic_android_toolchains`. Unlike the flat `ndk_repo` interface,
-        # these keep the NDK's clang/ar/sysroot/libc++ in a host-named subpackage
+        # these keep the NDK's clang/ar/sysroot in a host-named subpackage
         # (`toolchains/llvm/prebuilt/<host>-x86_64`) and split it across one
         # repository per host, so we wrap each one in an adapter that re-exports
-        # the flat interface `swift_android_sdk_repository` consumes.
+        # the flat interface `swift_android_sdk_repository` consumes -- using only
+        # targets a stock `@androidndk` already exposes (`bin/clang`,
+        # `bin/llvm-ar`, the sysroot in `all_files`, and `target_systems.bzl`).
         #
         # The dict keys are labels in those repositories, resolved in the
         # consumer's repo mapping (the repositories are not visible by apparent
@@ -105,21 +106,18 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
         # to build canonical (`@@`-prefixed) labels for the NDK's subpackaged
         # tools, which resolve regardless of any repo mapping.
         ndk_repos_by_host = {}
-        for source_properties, host_os in tag.ndk_repos.items():
-            ndk_repo = source_properties.repo_name
+        for root_file, host_os in tag.ndk_repos.items():
+            ndk_repo = root_file.repo_name
             clang_package = "@@{}//toolchains/llvm/prebuilt/{}-x86_64".format(ndk_repo, host_os)
-            sysroot_package = clang_package + "/sysroot"
             adapter = "{}_androidndk_adapter_{}".format(toolchain_name, host_os)
             androidndk_adapter_repository(
                 name = adapter,
                 clang = clang_package + ":bin/clang",
-                libcxx_shared_aarch64 = sysroot_package + ":libcxx_shared_aarch64-linux-android",
-                libcxx_shared_x86_64 = sysroot_package + ":libcxx_shared_x86_64-linux-android",
                 llvm_ar = clang_package + ":bin/llvm-ar",
                 toolchain_files = clang_package + ":all_files",
             )
             ndk_repos_by_host[host_os] = adapter
-            ndk_source_props_by_host[host_os] = source_properties
+            ndk_root_files_by_host[host_os] = root_file
     elif tag.ndk_repo:
         # Bring-your-own NDK: reuse a repository the consumer already manages
         # (e.g. one created by rules_android_ndk) instead of downloading our own
@@ -131,7 +129,7 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
             host_os: tag.ndk_repo
             for host_os in ("darwin", "linux")
         }
-        ndk_source_props_by_host = {
+        ndk_root_files_by_host = {
             host_os: "@{}//:source.properties".format(tag.ndk_repo)
             for host_os in ("darwin", "linux")
         }
@@ -152,7 +150,7 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
         for host_os in host_oses:
             ndk_repo = "{}_android_ndk_{}".format(toolchain_name, host_os)
             ndk_repos_by_host[host_os] = ndk_repo
-            ndk_source_props_by_host[host_os] = "@{}//:source.properties".format(ndk_repo)
+            ndk_root_files_by_host[host_os] = "@{}//:source.properties".format(ndk_repo)
             http_archive(
                 name = ndk_repo,
                 build_file_content = ANDROID_NDK_BUILD_FILE_CONTENT,
@@ -175,7 +173,7 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
             api_level = tag.api_level,
             host_swiftc = "@{}_{}//:usr/bin/swiftc".format(toolchain_name, platform),
             ndk_repo = ndk_repo,
-            ndk_source_properties = ndk_source_props_by_host[_ndk_host_os(platform)],
+            ndk_root_file = ndk_root_files_by_host[_ndk_host_os(platform)],
             sha256 = sha256,
             swift_version = swift_version,
             toolchain_repo = "{}_{}".format(toolchain_name, platform),
@@ -353,16 +351,18 @@ same interface the bundled NDK repository does: the targets `:clang`,
         ),
         "ndk_repos": attr.label_keyed_string_dict(
             doc = """\
-A dictionary mapping a label in each per-host `@androidndk` repository (created
-by keith's `hermetic_android_toolchains`) to its NDK host OS ("darwin",
-"linux") -- for example
-`{"@androidndk_darwin//:source.properties": "darwin"}`. Use this instead of
+A dictionary mapping a label at the root of each per-host `@androidndk`
+repository (created by keith's `hermetic_android_toolchains`) to its NDK host OS
+("darwin", "linux") -- for example
+`{"@androidndk_darwin//:target_systems.bzl": "darwin"}`. Use this instead of
 `ndk_repo`/`ndk_version` to source the NDK from those toolchains. A label (rather
 than a bare repository name) is required so the repository resolves in your
-module's repo mapping; rules_swift then adapts that repository's host-named
-subpackage (clang, `llvm-ar`, sysroot, `libc++_shared.so`) to the flat interface
-it needs. `use_repo` the relevant per-host repositories so the labels resolve.
-When set, `ndk_repo`, `ndk_version`, and `ndk_sha256s` are ignored.
+module's repo mapping, and its directory locates the NDK root; rules_swift then
+adapts the repository's host-named subpackage (clang, `llvm-ar`, and the sysroot,
+including `libc++_shared.so`) to the flat interface it needs, using only targets
+a stock `@androidndk` already exposes. `use_repo` the relevant per-host
+repositories so the labels resolve. When set, `ndk_repo`, `ndk_version`, and
+`ndk_sha256s` are ignored.
 """,
         ),
         "ndk_sha256s": attr.string_dict(
