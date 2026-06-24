@@ -359,7 +359,9 @@ def _swift_android_sdk_impl(repository_ctx):
                 "-Wl,-z,max-page-size=16384",
             ]),
             os = "android",
-            sdkroot = ndk_sysroot,
+            # Empty: the swift_toolchain falls back to the resolved cc
+            # toolchain's sysroot (`@androidndk//:all`). SPIKE.
+            sdkroot = "",
             suffix = arch,
             swift_version = repository_ctx.attr.swift_version,
         )

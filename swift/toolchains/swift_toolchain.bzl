@@ -491,6 +491,23 @@ def _parse_target_system_name(*, arch, os, target_system_name):
     else:
         return "%s-unknown-%s" % (arch, os)
 
+def _resolve_sdkroot(ctx, cc_toolchain):
+    """Returns the SDK root (sysroot) for `-sdk`.
+
+    Prefers the explicit `sdkroot` attribute. Otherwise falls back to the
+    resolved cc toolchain's sysroot — but rules_android_ndk's `@androidndk`
+    toolchain reports `sysroot` as the clang directory, not the NDK sysroot
+    swiftc needs, so for Android we derive the sysroot from the toolchain files.
+    """
+    if ctx.attr.sdkroot:
+        return ctx.attr.sdkroot
+    if ctx.attr.os == "android":
+        for f in cc_toolchain.all_files.to_list():
+            idx = f.path.find("/sysroot/")
+            if idx != -1:
+                return f.path[:idx] + "/sysroot"
+    return cc_toolchain.sysroot
+
 def _swift_toolchain_impl(ctx):
     toolchain_root = ctx.attr.root
     cc_toolchain = find_cc_toolchain(ctx)
@@ -503,8 +520,11 @@ def _swift_toolchain_impl(ctx):
         target_triples.parse(ctx.var.get("CC_TARGET_TRIPLE") or target_system_name),
     )
 
-    if "clang" not in cc_toolchain.compiler:
-        fail("Swift requires the configured CC toolchain use clang. " +
+    # Swift can only link through an LLVM/clang cc toolchain, not gcc. Accept any
+    # toolchain whose compiler identifies as clang or LLVM (e.g. the Android NDK's
+    # `@androidndk//:all` reports `llvm-c++`).
+    if "clang" not in cc_toolchain.compiler and "llvm" not in cc_toolchain.compiler:
+        fail("Swift requires the configured CC toolchain use clang/LLVM. " +
              "Either use the locally installed LLVM by setting `CC=clang` in your environment " +
              "before invoking Bazel, or configure a Bazel LLVM CC toolchain. " +
              "The current CC toolchain is configured to use '{}'.".format(cc_toolchain.compiler))
@@ -609,7 +629,7 @@ def _swift_toolchain_impl(ctx):
         os = ctx.attr.os,
         arch = ctx.attr.arch,
         target_triple = target_triple,
-        sdkroot = ctx.attr.sdkroot or cc_toolchain.sysroot,
+        sdkroot = _resolve_sdkroot(ctx, cc_toolchain),
         xctest_version = ctx.attr.xctest_version,
         additional_swiftc_copts = ctx.attr.copts + swiftcopts,
     )
