@@ -19,19 +19,6 @@ SWIFT_SDK_RELEASES = {
     },
 }
 
-# The Android Swift SDK bundle ships without an NDK sysroot (its
-# setup-android-sdk.sh script normally symlinks one in from a local NDK
-# install), so the NDK is fetched hermetically as well. Checksums are for the
-# zips at https://dl.google.com/android/repository/android-ndk-{version}-{os}.zip
-DEFAULT_ANDROID_NDK_VERSION = "r27c"
-
-ANDROID_NDK_RELEASES = {
-    "r27c": {
-        "darwin": "8c5685457c58a88527367d46d3f14e8c727d962c39f85344cff0c0768a73c3b7",
-        "linux": "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc",
-    },
-}
-
 def swift_sdk_download_url(swift_version, sdk):
     """Returns the download URL for a Swift SDK artifact bundle.
 
@@ -52,19 +39,4 @@ def swift_sdk_download_url(swift_version, sdk):
     ).format(
         sdk = sdk,
         version = swift_version,
-    )
-
-def android_ndk_download_url(ndk_version, host_os):
-    """Returns the download URL for an Android NDK release.
-
-    Args:
-        ndk_version: The NDK release name (e.g. "r27c").
-        host_os: The host OS the NDK runs on; one of "darwin" or "linux".
-
-    Returns:
-        The URL of the NDK zip for the given release and host.
-    """
-    return "https://dl.google.com/android/repository/android-ndk-{version}-{host_os}.zip".format(
-        host_os = host_os,
-        version = ndk_version,
     )

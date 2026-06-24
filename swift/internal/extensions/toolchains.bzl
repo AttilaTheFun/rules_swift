@@ -64,6 +64,20 @@ toolchain(
 )
 """
 
+# Just the Swift toolchain (no cc toolchain): for targets whose C/C++ toolchain
+# is registered separately, like Android (which uses `@androidndk//:all`).
+_SWIFT_SDK_TOOLCHAIN = """
+# Swift SDK toolchain from repository: `{sdk_repository}`
+toolchain(
+    name = "swift_toolchain_{target}_{platform}",
+    exec_compatible_with = {exec_compatible_with},
+    target_compatible_with = {target_compatible_with},
+    toolchain = "@{sdk_repository}//:swift_toolchain_{target_suffix}",
+    toolchain_type = "@rules_swift//toolchains:toolchain_type",
+    visibility = ["//visibility:public"],
+)
+"""
+
 def _exec_compatible_with_for_platform(platform):
     # This assumption is baked into the API so we have to go along with it
     if platform == "xcode":
@@ -83,7 +97,11 @@ def toolchains_for_platform(platform, toolchain_repository):
     )
 
 def android_sdk_toolchains_for_platform(platform, sdk_repository, archs):
-    """Returns `toolchain` declarations for an Android Swift SDK.
+    """Returns Swift `toolchain` declarations for an Android Swift SDK.
+
+    Only the Swift toolchain is declared; C/C++ compilation and linking for
+    Android targets use a separately registered cc toolchain (e.g.
+    `@androidndk//:all`).
 
     Args:
         platform: The host platform name (e.g. "xcode" or "ubuntu22.04") whose
@@ -94,11 +112,11 @@ def android_sdk_toolchains_for_platform(platform, sdk_repository, archs):
             toolchains for.
 
     Returns:
-        BUILD file content declaring the Swift and C++ toolchains.
+        BUILD file content declaring the Swift toolchains.
     """
     content = ""
     for arch in archs:
-        content += _SDK_TOOLCHAIN_PLATFORM.format(
+        content += _SWIFT_SDK_TOOLCHAIN.format(
             exec_compatible_with = _exec_compatible_with_for_platform(platform),
             platform = platform,
             sdk_repository = sdk_repository,
@@ -134,57 +152,6 @@ def wasm_sdk_toolchains_for_platform(platform, sdk_repository):
         ],
         target_suffix = "wasm32",
     )
-
-_NDK_HOST_OS_CONSTRAINT = {
-    "darwin": "@platforms//os:macos",
-    "linux": "@platforms//os:linux",
-}
-
-def android_libcxx_aliases(ndk_repos_by_host, archs):
-    """Returns host-independent aliases for the NDK's `libc++_shared.so`.
-
-    The NDK is fetched into a host-specific repository, but its
-    `libc++_shared.so` (which an APK containing Swift code must bundle) is a
-    target artifact whose content does not depend on the build host. These
-    aliases let packaging rules reference it without naming the host, by
-    selecting the NDK repository for the host the build runs on.
-
-    Args:
-        ndk_repos_by_host: A dict mapping NDK host OS ("darwin", "linux") to
-            the name of the corresponding NDK repository.
-        archs: The Android architectures ("aarch64", "x86_64").
-
-    Returns:
-        BUILD file content declaring one `libcxx_shared_<arch>` alias per arch.
-    """
-    hosts = sorted(ndk_repos_by_host.keys())
-    default_repo = ndk_repos_by_host[hosts[0]]
-
-    content = ""
-    for arch in archs:
-        branches = "".join([
-            '        "{}": "@{}//:libcxx_shared_{}",\n'.format(
-                _NDK_HOST_OS_CONSTRAINT[host],
-                ndk_repos_by_host[host],
-                arch,
-            )
-            for host in hosts
-        ])
-        content += """\
-alias(
-    name = "libcxx_shared_{arch}",
-    actual = select({{
-{branches}        "//conditions:default": "@{default_repo}//:libcxx_shared_{arch}",
-    }}),
-    visibility = ["//visibility:public"],
-)
-
-""".format(
-            arch = arch,
-            branches = branches,
-            default_repo = default_repo,
-        )
-    return content
 
 def _toolchains_impl(repository_ctx):
     repository_ctx.file("BUILD.bazel", repository_ctx.attr.build_file_content)

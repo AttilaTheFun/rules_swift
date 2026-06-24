@@ -574,10 +574,10 @@ def _swift_toolchain_impl(ctx):
         linkopts = list(ctx.attr.linkopts)
         linker_inputs = list(ctx.files.linker_inputs)
         if ctx.attr.os == "android" and sdkroot:
-            # Point the NDK clang driver at the sysroot so it finds the runtime
-            # libraries it links by default, and add `libc++_shared.so` as a link
-            # input (rules_android_ndk's `dynamic_runtime_lib` is empty, so the
-            # cc toolchain never stages it into the link sandbox). SPIKE C.
+            # The Swift link action drives the NDK clang directly and does not go
+            # through the cc toolchain's sysroot/runtime-lib link features, so
+            # point clang at the sysroot and stage `libc++_shared.so` (which the
+            # NDK clang links by default) into the link ourselves.
             linkopts.append("--sysroot=" + sdkroot)
             libcxx_suffix = "/usr/lib/{}-linux-android/libc++_shared.so".format(ctx.attr.arch)
             linker_inputs = linker_inputs + [
