@@ -31,6 +31,7 @@ load(
     "//swift/internal/extensions:swift_sdks.bzl",
     "ANDROID_ARCHS",
     "ANDROID_NDK_BUILD_FILE_CONTENT",
+    "androidndk_adapter_repository",
     "swift_android_sdk_repository",
 )
 load(
@@ -83,16 +84,45 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
             ))
         sha256 = SWIFT_SDK_RELEASES[swift_version]["android"]
 
-    if tag.ndk_repo:
+    # `source.properties` (whose directory is the NDK root, used to find the
+    # sysroot) always lives at the *real* NDK repository's root, which is not
+    # always the repository named in `ndk_repos_by_host` (the adapter path below
+    # points that at a wrapper repo).
+    ndk_source_props_by_host = {}
+    if tag.ndk_repos:
+        # Per-host `@androidndk` repositories from keith's
+        # `hermetic_android_toolchains`. Unlike the flat `ndk_repo` interface,
+        # these keep the NDK's clang/ar/sysroot/libc++ in a host-named subpackage
+        # (`toolchains/llvm/prebuilt/<host>-x86_64`) and split it across one
+        # repository per host, so we wrap each one in an adapter that re-exports
+        # the flat interface `swift_android_sdk_repository` consumes.
+        ndk_repos_by_host = {}
+        for host_os, androidndk_repo in tag.ndk_repos.items():
+            clang_package = "toolchains/llvm/prebuilt/{}-x86_64".format(host_os)
+            adapter = "{}_androidndk_adapter_{}".format(toolchain_name, host_os)
+            androidndk_adapter_repository(
+                name = adapter,
+                clang = "@{}//{}:bin/clang".format(androidndk_repo, clang_package),
+                libcxx_shared_aarch64 = "@{}//{}/sysroot:libcxx_shared_aarch64-linux-android".format(androidndk_repo, clang_package),
+                libcxx_shared_x86_64 = "@{}//{}/sysroot:libcxx_shared_x86_64-linux-android".format(androidndk_repo, clang_package),
+                llvm_ar = "@{}//{}:bin/llvm-ar".format(androidndk_repo, clang_package),
+                toolchain_files = "@{}//{}:all_files".format(androidndk_repo, clang_package),
+            )
+            ndk_repos_by_host[host_os] = adapter
+            ndk_source_props_by_host[host_os] = "@{}//:source.properties".format(androidndk_repo)
+    elif tag.ndk_repo:
         # Bring-your-own NDK: reuse a repository the consumer already manages
-        # (e.g. one created by rules_android_ndk or keith's
-        # hermetic_android_toolchains) instead of downloading our own copy. It
-        # must expose the same interface the hermetic NDK repo does:
+        # (e.g. one created by rules_android_ndk) instead of downloading our own
+        # copy. It must expose the same interface the hermetic NDK repo does:
         # `:clang`, `:llvm_ar`, `:toolchain_files`, `:source.properties`, and
         # `:libcxx_shared_<arch>`. The repository is host-appropriate by
         # construction, so it serves every host platform.
         ndk_repos_by_host = {
             host_os: tag.ndk_repo
+            for host_os in ("darwin", "linux")
+        }
+        ndk_source_props_by_host = {
+            host_os: "@{}//:source.properties".format(tag.ndk_repo)
             for host_os in ("darwin", "linux")
         }
     else:
@@ -112,6 +142,7 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
         for host_os in host_oses:
             ndk_repo = "{}_android_ndk_{}".format(toolchain_name, host_os)
             ndk_repos_by_host[host_os] = ndk_repo
+            ndk_source_props_by_host[host_os] = "@{}//:source.properties".format(ndk_repo)
             http_archive(
                 name = ndk_repo,
                 build_file_content = ANDROID_NDK_BUILD_FILE_CONTENT,
@@ -134,7 +165,7 @@ def _setup_android_sdk(*, tag, toolchain_name, swift_version, platforms):
             api_level = tag.api_level,
             host_swiftc = "@{}_{}//:usr/bin/swiftc".format(toolchain_name, platform),
             ndk_repo = ndk_repo,
-            ndk_source_properties = "@{}//:source.properties".format(ndk_repo),
+            ndk_source_properties = ndk_source_props_by_host[_ndk_host_os(platform)],
             sha256 = sha256,
             swift_version = swift_version,
             toolchain_repo = "{}_{}".format(toolchain_name, platform),
@@ -252,7 +283,18 @@ downloading one (for example a repository created by `rules_android_ndk`). When
 set, `ndk_version` and `ndk_sha256s` are ignored. The repository must expose the
 same interface the bundled NDK repository does: the targets `:clang`,
 `:llvm_ar`, `:toolchain_files`, `:source.properties`, and
-`:libcxx_shared_<arch>`.
+`:libcxx_shared_<arch>`. Mutually exclusive with `ndk_repos`.
+""",
+        ),
+        "ndk_repos": attr.string_dict(
+            doc = """\
+A dictionary of NDK host OS ("darwin", "linux") to the name of the per-host
+`@androidndk` repository created by keith's `hermetic_android_toolchains`
+module. Use this instead of `ndk_repo`/`ndk_version` to source the NDK from
+those toolchains; rules_swift adapts each repository's host-named subpackage
+(clang, `llvm-ar`, sysroot, `libc++_shared.so`) to the flat interface it needs.
+`use_repo` the relevant per-host repositories so they are visible here. When set,
+`ndk_repo`, `ndk_version`, and `ndk_sha256s` are ignored.
 """,
         ),
         "ndk_sha256s": attr.string_dict(

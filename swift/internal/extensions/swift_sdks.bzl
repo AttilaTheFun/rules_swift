@@ -400,3 +400,59 @@ standalone host toolchain's Swift compiler and the Android NDK's clang.
 """,
     implementation = _swift_android_sdk_impl,
 )
+
+def _androidndk_adapter_impl(repository_ctx):
+    # Bridges keith's `hermetic_android_toolchains` `@androidndk_<host>` repo,
+    # which exposes the NDK's clang/ar/sysroot/libc++ in a host-named subpackage
+    # (e.g. `toolchains/llvm/prebuilt/darwin-x86_64`) and as separate per-host
+    # repositories, to the flat `:clang` / `:llvm_ar` / `:toolchain_files` /
+    # `:libcxx_shared_<arch>` interface that `swift_android_sdk_repository`
+    # consumes. We emit aliases whose `actual`s are *canonical* labels
+    # (`str(Label)` is independent of any repo's mapping), so this adapter needs
+    # no repo-mapping visibility into the NDK repository itself.
+    aliases = [
+        ("clang", repository_ctx.attr.clang),
+        ("llvm_ar", repository_ctx.attr.llvm_ar),
+        ("toolchain_files", repository_ctx.attr.toolchain_files),
+        ("libcxx_shared_aarch64", repository_ctx.attr.libcxx_shared_aarch64),
+        ("libcxx_shared_x86_64", repository_ctx.attr.libcxx_shared_x86_64),
+    ]
+    lines = ['package(default_visibility = ["//visibility:public"])', ""]
+    for name, label in aliases:
+        lines.append("alias(")
+        lines.append("    name = {},".format(repr(name)))
+        lines.append("    actual = {},".format(repr(str(label))))
+        lines.append(")")
+        lines.append("")
+    repository_ctx.file("BUILD.bazel", "\n".join(lines))
+
+androidndk_adapter_repository = repository_rule(
+    attrs = {
+        "clang": attr.label(
+            doc = "The NDK's `clang` driver in the per-host `@androidndk` repo.",
+            mandatory = True,
+        ),
+        "libcxx_shared_aarch64": attr.label(
+            doc = "The NDK's aarch64 `libc++_shared.so`.",
+            mandatory = True,
+        ),
+        "libcxx_shared_x86_64": attr.label(
+            doc = "The NDK's x86_64 `libc++_shared.so`.",
+            mandatory = True,
+        ),
+        "llvm_ar": attr.label(
+            doc = "The NDK's `llvm-ar`.",
+            mandatory = True,
+        ),
+        "toolchain_files": attr.label(
+            doc = "All NDK toolchain files (clang dir tree, including the sysroot).",
+            mandatory = True,
+        ),
+    },
+    doc = """\
+Adapts a `hermetic_android_toolchains` per-host `@androidndk` repository to the
+flat repository interface `swift_android_sdk_repository` expects, by aliasing
+its subpackaged clang/ar/toolchain-files/libc++ targets to top-level names.
+""",
+    implementation = _androidndk_adapter_impl,
+)

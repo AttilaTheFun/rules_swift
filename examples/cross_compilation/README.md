@@ -8,6 +8,32 @@ toolchain setup.
 All targets are tagged `manual` because they download the Swift SDK bundle and
 the NDK and require the cross toolchain to be registered.
 
+### Sourcing the NDK from `hermetic_android_toolchains`
+
+By default the `android_sdk` tag downloads the NDK itself. If your module already
+manages the NDK through keith's
+[`hermetic_android_toolchains`](https://github.com/keith/hermetic_android_toolchains)
+(`@androidndk`), point the tag at its per-host repositories instead of fetching a
+second copy:
+
+```starlark
+android = use_extension("@hermetic_android_toolchains//:extensions.bzl", "android")
+android.sdk(version = "35", build_tools_version = "35.0.0")
+android.ndk(version = "r27c", api_level = 28)
+use_repo(android, "androidndk_darwin", "androidndk_linux")
+
+swift.android_sdk(
+    toolchain_name = "swift_toolchain",
+    ndk_repos = {"darwin": "androidndk_darwin", "linux": "androidndk_linux"},
+)
+```
+
+rules_swift adapts each repository's host-named subpackage (clang, `llvm-ar`,
+sysroot, `libc++_shared.so`) to the interface its toolchain needs, and discovers
+the sysroot from the NDK's `source.properties`. (Requires
+[keith/hermetic_android_toolchains#63](https://github.com/keith/hermetic_android_toolchains/pull/63)
+for the `libc++_shared.so` / `source.properties` labels.)
+
 ## Targets
 
 | Target | Output | Demonstrates |
